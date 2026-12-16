@@ -5,13 +5,15 @@
     python scripts/serve.py --check    # audit versions, print a report, exit
     python scripts/serve.py --root DIR # serve some other directory
     python scripts/serve.py --strict   # use exactly the port named, or fail
+    python scripts/serve.py --host 0.0.0.0  # also reachable from the network
 
-CANONICAL COPY: scripts/serve.py. Every other copy in the tree is a duplicate of
-this file and is expected to be byte-identical to it. The script checks that
-itself -- see "Version checking" below -- so a stale copy announces itself
-instead of waiting to be noticed.
+CANONICAL COPY: normally scripts/serve.py, but the audit treats the copy with the
+highest __version__ as canonical, so a newer copy anywhere becomes the reference
+rather than an older one at a fixed path. Every other copy is expected to match it.
+The script checks that itself -- see "Version checking" below -- so a stale copy
+announces itself instead of waiting to be noticed.
 
-Four things it does that `python -m http.server` does not.
+Six things it does that `python -m http.server` does not.
 
 **It disables caching.** Every response carries `Cache-Control: no-store`, so an
 edited stylesheet or JavaScript file takes effect on an ordinary reload. Without
@@ -27,6 +29,26 @@ and its pid. That is how one copy can ask another what it is.
 
 **It checks its own version.** At startup, against the canonical file on disk and
 against every other instance it can find, reporting anything that differs.
+
+**It keeps reading notes** (1.3.0). A book whose pages load the notes widget
+saves the reader's notes, bookmarks and "fix it" requests through it, loopback
+only:
+
+    GET  /__notes/<book>/                     every note of the book, by language and page
+    GET  /__notes/<book>/<lang>/<page>.json   one page's notes
+    PUT  /__notes/<book>/<lang>/<page>.json   replace them (JSON, from this server's pages)
+
+They are stored in the book's notes worktree, worktrees/<book>-notes (branch
+<book>-notes), as <lang>/<page>.json, and every save is committed there with a
+message saying what changed. A book without that worktree has no notes: the
+endpoints answer 404 and the widget keeps notes in the browser until it exists.
+
+**It serves one read-aloud widget** (1.4.0). The hub keeps a single copy of the
+read-aloud widget at vendor/tts/ (tts-widget.js, tts-widget.css, compromise.js),
+which shared/conf_base.py loads on every page. A page built before that move asks
+for its own copy, <book build>/_static/tts-widget.js; any such request is answered
+with the hub's copy, so every book reads aloud with the same, current widget
+without being rebuilt.
 
 Why the port check is not a `try`/`except` around `bind()`
 -----------------------------------------------------------
@@ -55,12 +77,13 @@ Two comparisons, because either alone has a hole:
 * **Content hash** catches an edited copy whose version was not bumped -- which is
   the more common way duplicates drift, since nothing forces a bump.
 
-A mismatch of either is reported. The canonical file is found by looking at
-`$SERVE_CANON` first, then by walking up from this file for `scripts/serve.py`.
-A copy living outside the repo -- inside a book's build output, say -- cannot walk
-up to it; that copy reports the canonical as *not located* rather than pretending
-to have checked. Set `SERVE_CANON` to the canonical path to make the check work
-from anywhere.
+A mismatch of either is reported. The canonical copy is the one with the highest
+`__version__` among this file, the `scripts/serve.py` found by walking up, and every
+running instance -- so a newer copy anywhere is the reference, not an older one at a
+fixed path. `$SERVE_CANON` overrides this. A version tie whose contents differ is
+reported as a conflict rather than guessed. A copy that cannot see a `scripts/serve.py`
+above it still compares against the running instances; set `SERVE_CANON` to point at
+the reference explicitly.
 
 Running instances are found by scanning ports from 8000 and asking each one for
 `/__serve_info`. An instance that answers HTTP but not that endpoint is either
@@ -78,7 +101,17 @@ then behaves the same with no arguments and no `cd`:
     python serve.py                        # at the repo root: serves the hub
     python docs/build/html/serve.py        # from a book's docs/: serves that book
 
-Whatever it settles on is printed on startup, and `--root` overrides it.
+If nothing above this file has an `index.html` -- the usual case for an
+installed copy, which lives in site-packages -- it does the same walk from the
+working directory instead, so `servewise` run inside a built site serves that
+site. Whatever it settles on is printed on startup, and `--root` overrides it.
+
+Who can reach it
+----------------
+
+It listens on 127.0.0.1 only (1.4.1), so the preview is visible on this machine
+and nowhere else. `--host 0.0.0.0` opens it to the network on purpose, for
+example to check a page on a phone.
 
 Prefer `python docs/build/html/serve.py` over
 `cd docs/build/html && python serve.py`. Both serve the same tree, but on Windows
@@ -92,17 +125,23 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-__version__ = "1.1.0"
+__version__ = "1.4.1"
 
 HOST = "127.0.0.1"
 BASE_PORT = 8000        # where the search for a free port starts
 SCAN = 30               # how many ports to consider, for both search and audit
 INFO_PATH = "/__serve_info"
+NOTES_PATH = "/__notes/"
+NOTES_MAX = 2 * 1024 * 1024     # bytes in one PUT
+TTS_DIR = ("vendor", "tts")     # the hub's one read-aloud widget (1.4.0)
+_TTS_OLD = re.compile(r"/_static/(tts-widget\.js|tts-widget\.css|compromise\.js)$")
 
 SELF = os.path.abspath(__file__)
 
@@ -230,63 +269,108 @@ def scan(base=BASE_PORT, count=SCAN, host=HOST):
 
 # -- the audit ---------------------------------------------------------------
 
+def _ver_key(v):
+    """A sortable key for a dotted version string; missing/garbled sorts lowest."""
+    if not v:
+        return ()
+    out = []
+    for part in str(v).split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(-1)
+    return tuple(out)
+
+
 def audit(base=BASE_PORT, count=SCAN, quiet=False):
-    """Compare this copy with the canonical file and with every running
-    instance. Returns (lines, differing_paths)."""
+    """Compare every known copy -- this file, the canonical file found by walking
+    up, and every running instance -- against the canonical, and report those that
+    differ. The canonical is the copy with the HIGHEST __version__ (not a fixed
+    path), so a newer copy anywhere becomes the reference. SERVE_CANON=<path>
+    overrides. A version tie whose contents differ is reported as a conflict rather
+    than guessed. Returns (lines, differing_paths, unknown_count, conflict,
+    canonical_path)."""
     lines = []
-    differing = []
 
-    canon = find_canonical()
-    lines.append(f"this copy      {__version__}  {file_hash(SELF)[:12]}  {SELF}")
-
-    if canon is None:
-        lines.append("canonical      NOT LOCATED -- no scripts/serve.py above "
-                     "this file.")
-        lines.append("               Set SERVE_CANON to check a copy that lives "
-                     "outside the repo.")
-    else:
-        cv, ch = file_version(canon), file_hash(canon)
-        same = (cv == __version__) and (ch == file_hash(SELF))
-        state = "matches" if same else "DIFFERS from this copy"
-        lines.append(f"canonical      {cv or '?':6} {(ch or '?')[:12]}  {canon}")
-        lines.append(f"               {state}")
-        if not same:
-            differing.append(SELF)
+    candidates = [{"label": "this copy", "path": SELF,
+                   "version": __version__, "sha256": file_hash(SELF)}]
+    canon_file = find_canonical()
+    if canon_file and os.path.abspath(canon_file) != SELF:
+        candidates.append({"label": "on disk", "path": os.path.abspath(canon_file),
+                           "version": file_version(canon_file),
+                           "sha256": file_hash(canon_file)})
 
     instances = [i for i in scan(base, count) if i.get("pid") != os.getpid()]
+    for i in instances:
+        if "unknown" not in i:
+            candidates.append({"label": f":{i['port']}", "path": i.get("path"),
+                               "version": i.get("version"), "sha256": i.get("sha256")})
+
+    override = os.environ.get("SERVE_CANON")
+    conflict = False
+    if override and os.path.isfile(override):
+        canon = {"label": "SERVE_CANON", "path": os.path.abspath(override),
+                 "version": file_version(override), "sha256": file_hash(override)}
+    else:
+        best = max((_ver_key(c["version"]) for c in candidates), default=())
+        top = [c for c in candidates if _ver_key(c["version"]) == best]
+        conflict = len({c["sha256"] for c in top}) > 1
+        canon = top[0]
+
+    def _same(ver, sha):
+        return ver == canon["version"] and sha == canon["sha256"]
+
+    lines.append(f"canonical      {canon['version'] or '?':6} "
+                 f"{(canon['sha256'] or '?')[:12]}  {canon['path']}  ({canon['label']})")
+
+    differing = []
+    tc = candidates[0]
+    mark = "" if _same(tc["version"], tc["sha256"]) else "   <-- DIFFERS"
+    lines.append(f"this copy      {tc['version'] or '?':6} "
+                 f"{(tc['sha256'] or '?')[:12]}  {tc['path']}{mark}")
+    if mark:
+        differing.append(tc["path"])
+
+    if canon_file is None:
+        lines.append("on disk        NOT LOCATED -- no scripts/serve.py above this "
+                     "file (set SERVE_CANON).")
+
     if not instances:
         lines.append(f"running        none found on ports {base}-{base + count - 1}")
-        return lines, differing, 0
-
-    lines.append(f"running        {len(instances)} on ports "
-                 f"{base}-{base + count - 1}")
-    for i in instances:
-        if "unknown" in i:
-            lines.append(f"  :{i['port']:<5} ?      {'?':12}  {i['unknown']}")
-            continue
-        mine = (i.get("version") == __version__
-                and i.get("sha256") == file_hash(SELF))
-        mark = "" if mine else "   <-- DIFFERENT"
-        lines.append(f"  :{i['port']:<5} {i.get('version','?'):6} "
-                     f"{(i.get('sha256') or '?')[:12]}  {i.get('path')}{mark}")
-        if not mine:
-            differing.append(i.get("path"))
+    else:
+        lines.append(f"running        {len(instances)} on ports "
+                     f"{base}-{base + count - 1}")
+        for i in instances:
+            if "unknown" in i:
+                lines.append(f"  :{i['port']:<5} ?      {'?':12}  {i['unknown']}")
+                continue
+            m = "" if _same(i.get("version"), i.get("sha256")) else "   <-- DIFFERS"
+            lines.append(f"  :{i['port']:<5} {i.get('version','?'):6} "
+                         f"{(i.get('sha256') or '?')[:12]}  {i.get('path')}{m}")
+            if m and i.get("path"):
+                differing.append(i.get("path"))
 
     unknown = sum(1 for i in instances if "unknown" in i)
-    return lines, differing, unknown
+    canon_abs = os.path.abspath(canon["path"])
+    differing = [p for p in dict.fromkeys(differing)
+                 if p and os.path.abspath(p) != canon_abs]
+    return lines, differing, unknown, conflict, canon["path"]
 
 
 def print_audit(base=BASE_PORT, count=SCAN):
-    lines, differing, unknown = audit(base, count)
+    lines, differing, unknown, conflict, canon_path = audit(base, count)
     print("serve.py version audit")
     for line in lines:
         print("  " + line)
+    if conflict:
+        print("\n  CONFLICT: copies share the top version but differ in content.")
+        print("  Bump __version__ in the copy that should win (or set SERVE_CANON), "
+              "then re-run.")
     if differing:
         print("\n  These differ from the canonical copy. Refresh each with:")
-        canon = find_canonical() or "scripts/serve.py"
         for path in dict.fromkeys(differing):
-            print(f"    copy {canon} -> {path}")
-    else:
+            print(f"    copy {canon_path} -> {path}")
+    elif not conflict:
         print()
         print("  Every copy that identified itself is consistent.")
 
@@ -297,7 +381,7 @@ def print_audit(base=BASE_PORT, count=SCAN):
         print(f"  {unknown} instance(s) did not answer {INFO_PATH}: either "
               f"not serve.py, or a copy older than {__version__}.")
         print("  Worth a look before assuming all is well.")
-    return 1 if differing else 0
+    return 1 if (differing or conflict) else 0
 
 
 # -- the server --------------------------------------------------------------
@@ -344,6 +428,75 @@ def find_root(start, levels=3):
     return os.path.abspath(start)
 
 
+# -- reading notes (1.3.0) ------------------------------------------------------
+
+_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_LANG = re.compile(r"^[a-z]{2}$")
+_PAGE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+_notes_lock = threading.Lock()
+
+
+def worktree_branch(d):
+    """The branch checked out in the worktree at d, read from its git files (no git call)."""
+    try:
+        with open(os.path.join(d, ".git"), encoding="utf-8") as fh:
+            gitdir = fh.read().split("gitdir:", 1)[1].strip()
+        with open(os.path.join(d, gitdir, "HEAD"), encoding="utf-8") as fh:
+            head = fh.read().strip()
+    except (OSError, IndexError):
+        return None
+    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+
+
+def notes_dir(root, book):
+    """The book's notes worktree, or None when the book keeps no notes.
+
+    It must have the branch <book>-notes checked out: a book whose own slug ends in
+    -notes has a worktree with the same kind of name, and notes must never be
+    written into a book."""
+    if not _SLUG.match(book):
+        return None
+    d = os.path.join(root, "worktrees", book + "-notes")
+    return d if os.path.isdir(d) and worktree_branch(d) == book + "-notes" else None
+
+
+def notes_file(root, book, lang, page):
+    d = notes_dir(root, book)
+    if not d or not _LANG.match(lang) or not _PAGE.match(page) or ".." in page.split("/"):
+        return None
+    return os.path.join(d, lang, page + ".json")
+
+
+def notes_change(old, new):
+    """One line saying what a save changed, for the commit message."""
+    o = {n.get("id"): n for n in old}
+    w = {n.get("id"): n for n in new}
+    both = [i for i in w if i in o]
+    nrep = lambda n: len(n.get("replies") or [])
+    counts = [
+        ("added", sum(1 for i in w if i not in o)),
+        ("deleted", sum(1 for i in o if i not in w)),
+        ("resolved", sum(1 for i in both if w[i].get("status") == "resolved" != o[i].get("status"))),
+        ("reopened", sum(1 for i in both if w[i].get("status") == "open" and o[i].get("status") == "resolved")),
+        ("replied", sum(1 for i in both if nrep(w[i]) > nrep(o[i]))),
+        ("edited", sum(1 for i in both if w[i].get("modified") != o[i].get("modified")
+                       and w[i].get("status") == o[i].get("status") and nrep(w[i]) == nrep(o[i]))),
+    ]
+    return ", ".join("%s %d" % (k, v) for k, v in counts if v) or "re-anchored"
+
+
+def notes_commit(d, path, message):
+    rel = os.path.relpath(path, d)
+    subprocess.run(["git", "-C", d, "add", "-A", "--", rel], check=False,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = subprocess.run(["git", "-C", d, "commit", "-q", "-m", message, "--", rel], check=False,
+                       capture_output=True, text=True)
+    if r.returncode and "nothing to commit" not in r.stdout + r.stderr:
+        # the note is saved on disk either way; say why git did not record it
+        print("notes: saved %s but git commit failed: %s" % (rel, (r.stderr or r.stdout).strip()[:300]),
+              file=sys.stderr)
+
+
 def make_handler(root):
     class NoCacheHandler(SimpleHTTPRequestHandler):
         def end_headers(self):
@@ -356,7 +509,106 @@ def make_handler(root):
         def do_GET(self):
             if self.path.split("?", 1)[0] == INFO_PATH:
                 return self.send_info()
+            if self.path.startswith(NOTES_PATH):
+                return self.notes_get()
             return super().do_GET()
+
+        def do_PUT(self):
+            if self.path.startswith(NOTES_PATH):
+                return self.notes_put()
+            self.send_error(405, "PUT is only for /__notes/")
+
+        # -- reading notes ---------------------------------------------------
+        def send_json(self, code, obj):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def notes_route(self):
+            p = self.path.split("?", 1)[0]
+            m = re.match(r"^/__notes/([^/]+)/(?:([a-z]{2})/(.+)\.json)?$", p)
+            return (m.group(1), m.group(2), m.group(3)) if m else None
+
+        def notes_get(self):
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self.send_json(403, {"error": "notes are loopback-only"})
+            r = self.notes_route()
+            if not r:
+                return self.send_json(404, {"error": "no such notes path"})
+            book, lang, page = r
+            d = notes_dir(root, book)
+            if not d:
+                return self.send_json(404, {"error": "this book keeps no notes (no worktrees/%s-notes)" % book})
+            if not lang:
+                langs = {}
+                for lg in sorted(os.listdir(d)):
+                    if not _LANG.match(lg) or not os.path.isdir(os.path.join(d, lg)):
+                        continue
+                    for dp, _, files in os.walk(os.path.join(d, lg)):
+                        for fn in files:
+                            if fn.endswith(".json"):
+                                full = os.path.join(dp, fn)
+                                pg = os.path.relpath(full, os.path.join(d, lg))[:-5].replace(os.sep, "/")
+                                try:
+                                    with open(full, encoding="utf-8") as fh:
+                                        langs.setdefault(lg, {})[pg] = json.load(fh)
+                                except ValueError:
+                                    pass
+                return self.send_json(200, {"book": book, "langs": langs})
+            f = notes_file(root, book, lang, page)
+            if not f:
+                return self.send_json(400, {"error": "bad page"})
+            if not os.path.exists(f):
+                return self.send_json(200, {"notes": []})
+            with open(f, encoding="utf-8") as fh:
+                return self.send_json(200, json.load(fh))
+
+        def notes_put(self):
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                return self.send_json(403, {"error": "notes are loopback-only"})
+            host, origin = self.headers.get("Host", ""), self.headers.get("Origin", "")
+            if origin and origin not in ("http://" + host,):
+                return self.send_json(403, {"error": "notes are written only from this server's pages"})
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                return self.send_json(415, {"error": "JSON only"})
+            r = self.notes_route()
+            f = notes_file(root, *r) if r and r[1] else None
+            if not f:
+                return self.send_json(404, {"error": "no notes worktree for this book, or a bad page"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n <= 0 or n > NOTES_MAX:
+                return self.send_json(413, {"error": "empty or too large"})
+            try:
+                doc = json.loads(self.rfile.read(n))
+                assert isinstance(doc, dict) and isinstance(doc.get("notes"), list)
+            except (ValueError, AssertionError):
+                return self.send_json(400, {"error": "not a notes document"})
+            d = notes_dir(root, r[0])
+            with _notes_lock:
+                old = []
+                if os.path.exists(f):
+                    try:
+                        with open(f, encoding="utf-8") as fh:
+                            old = json.load(fh).get("notes", [])
+                    except ValueError:
+                        pass
+                msg = "reader: %s/%s: %s" % (r[1], r[2], notes_change(old, doc["notes"]))
+                if not doc["notes"]:
+                    if os.path.exists(f):
+                        os.remove(f)
+                        notes_commit(d, f, msg)
+                    return self.send_json(200, {"saved": 0})
+                os.makedirs(os.path.dirname(f), exist_ok=True)
+                tmp = f + ".tmp"
+                with open(tmp, "w", encoding="utf-8", newline="\n") as out:
+                    json.dump(doc, out, ensure_ascii=False, indent=2, sort_keys=True)
+                    out.write("\n")
+                os.replace(tmp, f)
+                notes_commit(d, f, msg)
+            return self.send_json(200, {"saved": len(doc["notes"])})
 
         def send_info(self):
             # Loopback only. The payload contains filesystem paths and a pid,
@@ -371,6 +623,16 @@ def make_handler(root):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def translate_path(self, path):
+            # An old per-book copy of the read-aloud widget is answered with the
+            # hub's one copy, when the hub has it (1.4.0).
+            m = _TTS_OLD.search(path.split("?", 1)[0].split("#", 1)[0])
+            if m:
+                canon = os.path.join(root, *TTS_DIR, m.group(1))
+                if os.path.isfile(canon):
+                    return canon
+            return super().translate_path(path)
 
         def send_head(self):
             # `worktrees/` holds per-book git worktrees (dev checkouts), which
@@ -392,6 +654,12 @@ def main():
     no_scan = "--no-scan" in argv
     check_only = "--check" in argv
 
+    host = HOST
+    if "--host" in argv:
+        i = argv.index("--host")
+        host = argv[i + 1]
+        del argv[i:i + 2]
+
     root = None
     if "--root" in argv:
         i = argv.index("--root")
@@ -405,31 +673,40 @@ def main():
 
     if root is None:
         root = find_root(os.path.dirname(SELF))
+        if not os.path.isfile(os.path.join(root, "index.html")):
+            # An installed copy lives in site-packages, far from any site:
+            # look from where the user is standing instead.
+            root = find_root(os.getcwd())
     if not os.path.isfile(os.path.join(root, "index.html")):
         print(f"warning: no index.html in {root}", file=sys.stderr)
         print("         build the docs first, or pass --root", file=sys.stderr)
 
     # Version check before serving. Cheap locally; the scan is concurrent and
     # skippable. Only anomalies are printed -- a clean run stays quiet.
-    lines, differing, _unknown = audit(BASE_PORT, 0 if no_scan else SCAN)
-    if differing:
+    lines, differing, _unknown, conflict, canon_path = audit(
+        BASE_PORT, 0 if no_scan else SCAN)
+    if differing or conflict:
         print("serve.py version mismatch", file=sys.stderr)
         for line in lines:
             print("  " + line, file=sys.stderr)
-        canon = find_canonical() or "scripts/serve.py"
-        print("  refresh with:", file=sys.stderr)
-        for path in dict.fromkeys(differing):
-            print(f"    copy {canon} -> {path}", file=sys.stderr)
+        if differing:
+            print("  refresh with:", file=sys.stderr)
+            for path in dict.fromkeys(differing):
+                print(f"    copy {canon_path} -> {path}", file=sys.stderr)
         print("  (--check for the full report)\n", file=sys.stderr)
 
     chosen = choose_port(port, strict=strict)
     if chosen is None:
         return 2
 
-    with ThreadingHTTPServer(("", chosen), make_handler(root)) as srv:
+    # Bind to loopback by default: a preview is for this machine. (Binding ""
+    # would answer every network interface.) --host widens it deliberately.
+    with ThreadingHTTPServer((host, chosen), make_handler(root)) as srv:
         print(f"serve.py {__version__}   {SELF}")
         print(f"Serving {root}")
         print(f"  http://{HOST}:{chosen}/    (cache disabled)")
+        if host != HOST:
+            print(f"  listening on {host}: reachable from the network")
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

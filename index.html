@@ -3,136 +3,300 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>servewise — a safe local preview server</title>
-    <meta name="description" content="A tiny, dependency-free local web server for previewing built static sites: caching disabled, first-free-port selection, an identity endpoint, and version self-checking.">
-    <meta property="og:title" content="servewise — a safe local preview server">
+    <title>ServeWise — a safe local preview server</title>
+    <meta name="description" content="A tiny, dependency-free local preview server for built static sites — caching disabled, safe first-free-port selection, an identity endpoint, and version self-checking.">
+    <meta property="og:title" content="ServeWise — a safe local preview server">
     <meta property="og:description" content="python -m http.server with the four things that bite you during a real preview fixed: no-cache, safe port selection, an identity endpoint, and version self-checking.">
     <meta property="og:url" content="https://abdelhaleemahmed.github.io/servewise/">
-    <meta property="og:type" content="website">
-    <meta name="twitter:card" content="summary">
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="icon" href="images/favicon.png">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         html { scroll-behavior: smooth; }
         body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-            color: #2b2b3a; line-height: 1.65; background: #ecedf7; padding: 40px 24px;
+            color: #2b2b3a; line-height: 1.6;
+            background: #ecedf7;
+            padding: 40px 24px;
         }
         .app {
-            max-width: 940px; margin: 0 auto; background: #fff;
-            border-radius: 26px; overflow: hidden;
-            box-shadow: 0 26px 70px rgba(45,33,90,.16), 0 6px 18px rgba(45,33,90,.06);
+            max-width: 960px; width: 100%; margin: 0 auto;
+            background: #fff; border-radius: 26px; overflow: hidden;
+            box-shadow: 0 26px 70px rgba(45, 33, 90, .16), 0 6px 18px rgba(45, 33, 90, .06);
         }
-        .section { padding: 56px 52px; }
-        .bg-hero { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff; text-align: center; }
+        .section { padding: 58px 52px; }
+        .bg-hero { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff; }
         .bg-dark { background: #0d1117; color: #e6edf3; }
-        .bg-light { background: #f5f6fb; }
-        .icon { width: 92px; height: 92px; border-radius: 22px; margin: 0 auto 22px; display: block; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
-        h1 { font-size: 2.7rem; letter-spacing: -.5px; margin-bottom: 8px; }
-        .tag { font-size: 1.2rem; opacity: .95; max-width: 640px; margin: 0 auto 26px; }
-        h2 { font-size: 1.7rem; letter-spacing: -.3px; margin-bottom: 22px; }
-        h2.on-dark { color: #fff; }
-        p.lead { font-size: 1.05rem; margin-bottom: 22px; color: #4a4a5c; }
-        code, pre { font-family: 'SF Mono', 'Cascadia Code', Consolas, 'Liberation Mono', monospace; }
-        .cmd { display: inline-block; max-width: 100%; background: rgba(0,0,0,.28); color: #fff; padding: 12px 20px; border-radius: 10px; font-size: .98rem; word-break: break-all; text-align: left; }
-        pre.term { background: #0d1117; color: #d7dee7; border-radius: 12px; padding: 20px 22px; overflow-x: auto; font-size: .9rem; line-height: 1.55; border: 1px solid #232b36; text-align: left; }
-        .term .p { color: #7ee787; }         /* prompt */
-        .term .u { color: #79c0ff; }         /* url */
-        .term .d { color: #8b949e; }         /* dim */
-        .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; }
-        .card { background: #fff; border: 1px solid #e6e6f0; border-radius: 16px; padding: 24px; }
-        .bg-dark .card { background: #161b22; border-color: #232b36; }
-        .card h3 { font-size: 1.12rem; margin-bottom: 8px; color: inherit; }
-        .card .n { display: inline-block; width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg,#667eea,#764ba2); color:#fff; text-align:center; line-height:26px; font-weight:700; font-size:.85rem; margin-right:8px; }
-        .card p { font-size: .96rem; color: #9aa4b2; }
-        .bg-light .card p { color: #5b5b6b; }
-        .warn { background: #fff8e6; border: 1px solid #ffe08a; border-left: 5px solid #f0a500; border-radius: 12px; padding: 22px 24px; margin-top: 8px; }
-        .warn h3 { color: #7a5200; margin-bottom: 8px; }
-        .warn p { color: #5c4a1a; font-size: .98rem; }
-        table.usage { width: 100%; border-collapse: collapse; font-size: .95rem; }
-        table.usage td { padding: 10px 12px; border-bottom: 1px solid #e6e6f0; vertical-align: top; }
-        table.usage td:first-child { white-space: nowrap; }
-        table.usage code { background: #eef0fb; color: #4b3a86; padding: 2px 8px; border-radius: 6px; }
-        .foot { text-align: center; color: #8a8a9a; font-size: .92rem; }
-        .foot a { color: #6a4fd0; text-decoration: none; }
-        .btnrow { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 6px; }
-        .btn { background: #fff; color: #4b3a86; padding: 12px 22px; border-radius: 10px; font-weight: 600; text-decoration: none; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
-        .btn.ghost { background: rgba(255,255,255,.15); color: #fff; box-shadow: none; border: 1px solid rgba(255,255,255,.35); }
-        @media (max-width: 680px) { .section { padding: 40px 26px; } h1 { font-size: 2.1rem; } .grid { grid-template-columns: 1fr; } }
+        .bg-light { background: #f5f6fb; color: #2b2b3a; }
+        .bg-white { background: #ffffff; color: #2b2b3a; }
+        .bg-footer { background: #14141f; color: #cfd2e6; }
+        .hero { text-align: center; }
+        .logo { width: 144px; height: 144px; margin: 0 auto 16px; display: block; }
+        h1 { font-size: 3.4rem; letter-spacing: 2px; text-shadow: 2px 2px 6px rgba(0,0,0,.22); }
+        .tagline { font-size: 1.3rem; opacity: .96; margin-top: 4px; }
+        .badges { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 18px 0 4px; }
+        .badges img { height: 22px; }
+        .reqs { font-size: .9rem; opacity: .85; margin-top: 14px; }
+        .lead { font-size: 1.06rem; opacity: .93; max-width: 640px; margin: 16px auto 0; }
+        .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin: 30px 0 6px; }
+        .btn {
+            display: inline-block; padding: 13px 24px; border-radius: 10px;
+            font-size: .98rem; font-weight: 700; text-decoration: none;
+            border: 2px solid rgba(255,255,255,.85); color: #fff; transition: all .2s ease;
+        }
+        .btn:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(0,0,0,.25); }
+        .btn.primary { background: #fff; color: #5a3d8a; border-color: #fff; }
+        .btn small { display: block; font-weight: 500; font-size: .76rem; opacity: .8; margin-top: 2px; }
+        .stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 36px; }
+        .stat {
+            background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22);
+            border-radius: 12px; padding: 16px 24px; min-width: 170px;
+        }
+        .stat .num { font-size: 1.8rem; font-weight: 800; }
+        .stat .lbl { font-size: .88rem; opacity: .9; }
+        .section h2 { font-size: 1.8rem; text-align: center; margin-bottom: 8px; }
+        .section .sub { text-align: center; opacity: .7; margin-bottom: 32px; }
+        .bg-dark .sub { opacity: .6; }
+        .terminal { border-radius: 12px; overflow: hidden;
+            box-shadow: 0 16px 40px rgba(0,0,0,.4); border: 1px solid #262b36; }
+        .term-bar { background: #161b22; padding: 11px 15px; display: flex; gap: 8px; align-items: center; }
+        .dot { width: 12px; height: 12px; border-radius: 50%; }
+        .dot.r { background: #ff5f56; } .dot.y { background: #ffbd2e; } .dot.g { background: #27c93f; }
+        .term-title { margin-left: 10px; color: #7d8590; font-size: .82rem; }
+        .terminal pre {
+            background: #0d1117; padding: 20px; margin: 0; overflow-x: auto;
+            font-family: 'DejaVu Sans Mono', 'Cascadia Code', Consolas, monospace;
+            font-size: .84rem; line-height: 1.7; color: #c9d1d9;
+        }
+        .term .p { color: #a5d6ff; } .term .c { color: #fff; }
+        .term .ok { color: #56d364; } .term .hi { color: #d2a8ff; } .term .dim { color: #6e7681; }
+        .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px,1fr)); gap: 16px; }
+        .flow-wrap { overflow-x: auto; margin: 6px 0 26px; }
+        .flow { display: block; height: auto; margin: 0 auto; width: 100%; min-width: 640px; max-width: 960px; }
+        .step { background: #fff; border-radius: 12px; padding: 20px; border-bottom: 4px solid #667eea;
+            box-shadow: 0 8px 22px rgba(80,70,140,.08); }
+        .step .n { display: inline-flex; width: 32px; height: 32px; border-radius: 50%;
+            background: #667eea; color: #fff; font-weight: 800; align-items: center; justify-content: center; margin-bottom: 10px; }
+        .step h3 { color: #5a4b9c; font-size: 1.05rem; margin-bottom: 4px; }
+        .step p { font-size: .9rem; color: #555; }
+        .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px,1fr)); gap: 16px; margin-bottom: 32px; }
+        .feature { background: #f8f9fe; border-radius: 12px; padding: 18px 20px; border-left: 4px solid #667eea; }
+        .feature h3 { font-size: 1.02rem; margin-bottom: 5px; color: #4a3f7a; }
+        .feature p { font-size: .9rem; color: #555; }
+        .cmds { text-align: center; }
+        .cmds h3 { font-size: 1.02rem; margin-bottom: 12px; color: #4a3f7a; }
+        .pill { display: inline-block; margin: 5px; padding: 7px 14px; border-radius: 20px;
+            background: #eef0fb; color: #5a4b9c; font-family: 'DejaVu Sans Mono', Consolas, monospace;
+            font-size: .84rem; font-weight: 600; }
+        .install-row { display: flex; align-items: stretch; border-radius: 10px; overflow: hidden;
+            box-shadow: 0 8px 22px rgba(80,70,140,.12); }
+        .install-row code {
+            flex: 1; background: #1b2130; color: #f3f0ff; padding: 16px 18px; overflow-x: auto;
+            font-family: 'DejaVu Sans Mono', Consolas, monospace; font-size: .86rem; white-space: nowrap; }
+        .copy-btn { background: #667eea; color: #fff; border: 0; padding: 0 22px; font-weight: 700;
+            cursor: pointer; font-size: .9rem; transition: background .2s ease; }
+        .copy-btn:hover { background: #5568d3; }
+        .install-note { text-align: center; font-size: .9rem; color: #666; margin-top: 14px; }
+        .install-note a { color: #667eea; }
+        footer { text-align: center; }
+        footer a { color: #fff; text-decoration: none; border-bottom: 2px solid rgba(255,255,255,.4); }
+        footer a:hover { border-bottom-color: #fff; }
+        .footer-links { margin-top: 12px; opacity: .9; }
+        .reveal { opacity: 0; transform: translateY(16px); transition: opacity .6s ease, transform .6s ease; }
+        .reveal.in { opacity: 1; transform: none; }
+        @media (max-width: 640px) {
+            body { padding: 16px 12px; }
+            .app { border-radius: 18px; }
+            .section { padding: 40px 24px; }
+            h1 { font-size: 2.6rem; }
+            .tagline { font-size: 1.05rem; }
+            .install-row code { white-space: normal; word-break: break-all; }
+        }
     </style>
 </head>
 <body>
-<div class="app">
+    <main class="app">
 
-    <section class="section bg-hero">
-        <img class="icon" src="images/servewise-icon.png" alt="servewise icon">
-        <h1>servewise</h1>
-        <p class="tag">A safe local preview server for built static sites — Hugo, Sphinx, Jekyll, MkDocs, plain HTML. It's <code>python&nbsp;-m&nbsp;http.server</code> with the four things that bite you during a real preview fixed.</p>
-        <div class="cmd">pip install https://github.com/abdelhaleemahmed/servewise/releases/download/v1.1.0/servewise-1.1.0-py3-none-any.whl</div>
-        <div class="btnrow" style="margin-top:22px;">
-            <a class="btn" href="https://github.com/abdelhaleemahmed/servewise">View on GitHub</a>
-            <a class="btn ghost" href="#why">Why it exists</a>
-        </div>
-    </section>
+        <!-- HERO -->
+        <section class="section bg-hero">
+            <div class="hero">
+                <img class="logo" src="images/servewise-icon.png" alt="ServeWise logo">
+                <h1>ServeWise</h1>
+                <p class="tagline">a safe local preview server</p>
 
-    <section class="section bg-dark">
-        <pre class="term"><span class="p">$</span> servewise
-serve.py 1.1.0   /path/to/site/serve.py
-Serving /path/to/site
-  <span class="u">http://127.0.0.1:8000/</span>    <span class="d">(cache disabled)</span></pre>
-        <p style="color:#8b949e; font-size:.95rem; margin-top:16px; text-align:center;">One file, no dependencies. Prints exactly what it serves and where.</p>
-    </section>
+                <div class="badges">
+                    <img alt="version" src="https://img.shields.io/github/v/release/abdelhaleemahmed/servewise?color=blueviolet">
+                    <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+                    <img alt="python" src="https://img.shields.io/badge/python-3.8%2B-blue">
+                    <img alt="dependencies" src="https://img.shields.io/badge/dependencies-none-brightgreen">
+                </div>
 
-    <section class="section bg-light" id="why">
-        <h2>Four things <code>http.server</code> doesn't do</h2>
-        <div class="grid">
-            <div class="card">
-                <h3><span class="n">1</span>Caching disabled</h3>
-                <p>Every response sends <code>Cache-Control: no-store</code>, so an edited stylesheet or script shows on an ordinary reload — no more "is it cached or broken?"</p>
+                <p class="lead">
+                    A tiny preview server for a <strong>built static site</strong> — Hugo, Sphinx, Jekyll,
+                    MkDocs, plain HTML. It is <code>python -m http.server</code> with the four things that
+                    bite you during a real preview session <strong>fixed</strong>: caching off, safe port
+                    selection, an identity endpoint, and version self-checking.
+                </p>
+                <p class="reqs">Python 3.8+ &nbsp;·&nbsp; standard library only — no dependencies</p>
+
+                <div class="actions">
+                    <a class="btn primary" href="https://github.com/abdelhaleemahmed/servewise">
+                        Clone the repo <small>github.com/abdelhaleemahmed/servewise</small>
+                    </a>
+                    <a class="btn" href="https://github.com/abdelhaleemahmed/servewise/releases/latest">
+                        Download release <small>latest .whl / .tar.gz</small>
+                    </a>
+                    <a class="btn" href="https://github.com/abdelhaleemahmed/servewise#readme">
+                        Read the docs <small>README &amp; usage guide</small>
+                    </a>
+                </div>
+
+                <div class="stats">
+                    <div class="stat"><div class="num">no-store</div><div class="lbl">caching disabled</div></div>
+                    <div class="stat"><div class="num">port-safe</div><div class="lbl">never the wrong site</div></div>
+                    <div class="stat"><div class="num">0 deps</div><div class="lbl">one file, stdlib only</div></div>
+                </div>
             </div>
-            <div class="card">
-                <h3><span class="n">2</span>First free port from 8000</h3>
-                <p>No "address already in use", and — crucially — no two servers silently sharing a port. The chosen port is printed.</p>
+        </section>
+
+        <!-- SEE IT IN ACTION -->
+        <section class="section bg-dark">
+            <h2 class="reveal">See it in action</h2>
+            <p class="sub reveal">Start it — it picks a free port, disables caching, and prints exactly what it serves. Then it can audit itself.</p>
+            <div class="terminal reveal">
+                <div class="term-bar">
+                    <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+                    <span class="term-title">ServeWise — a real run</span>
+                </div>
+<pre class="term"><span class="p">$ python site-a/build/serve.py 8100</span>
+serve.py 1.4.1   ~/site-a/build/serve.py
+Serving ~/site-a/build
+  <span class="hi">http://127.0.0.1:8100/</span>    <span class="dim">(cache disabled)</span>
+
+<span class="p">$ python site-a/build/serve.py --check</span>
+serve.py version audit
+  <span class="dim">canonical</span>      1.4.1  0527d7e596c6  ~/site-a/build/serve.py  (this copy)
+  <span class="dim">this copy</span>      1.4.1  0527d7e596c6  ~/site-a/build/serve.py
+  <span class="dim">on disk</span>        NOT LOCATED -- no scripts/serve.py above this file (set SERVE_CANON).
+  <span class="dim">running</span>        1 on ports 8000-8029
+    :8000  <span class="hi">1.4.0</span>  f20004feca1c  ~/docs-hub/serve.py   <span class="hi">&lt;-- DIFFERS</span>
+
+  These differ from the canonical copy. Refresh each with:
+    copy ~/site-a/build/serve.py -&gt; ~/docs-hub/serve.py</pre>
             </div>
-            <div class="card">
-                <h3><span class="n">3</span>It says who it is</h3>
-                <p>Each instance answers <code>GET /__serve_info</code> with its version, file path, hash, root, and pid — so one copy can ask another what it is.</p>
+        </section>
+
+        <!-- HOW IT WORKS -->
+        <section class="section bg-light">
+            <h2 class="reveal">How it works</h2>
+            <p class="sub reveal">Four small guarantees, so "the server is up" is actually true.</p>
+            <div class="flow-wrap reveal"><img class="flow" src="images/how-servewise-works.png" alt="How ServeWise works: find a free port, serve with caching off, announce its identity, then self-check versions"></div>
+            <div class="steps">
+                <div class="step reveal"><span class="n">1</span><h3>Find a free port</h3><p>Probe from 8000 with an <strong>outbound connection</strong> — not <code>bind()</code> — so two servers never silently share a port.</p></div>
+                <div class="step reveal"><span class="n">2</span><h3>Serve</h3><p>Every response carries <code>Cache-Control: no-store</code>, so an edited asset shows on an ordinary reload.</p></div>
+                <div class="step reveal"><span class="n">3</span><h3>Announce</h3><p><code>GET /__serve_info</code> returns this instance's version, path, hash, root, and pid — so one copy can ask another what it is.</p></div>
+                <div class="step reveal"><span class="n">4</span><h3>Self-check</h3><p>Compare <strong>version and content hash</strong> against the canonical copy and every running copy, and say where each one lives.</p></div>
             </div>
-            <div class="card">
-                <h3><span class="n">4</span>It checks its own version</h3>
-                <p>At startup and on <code>--check</code>, it compares itself by version <em>and</em> content hash against the canonical copy and every running instance, flagging drift.</p>
+        </section>
+
+        <!-- FEATURES -->
+        <section class="section bg-white">
+            <h2 class="reveal">Features</h2>
+            <p class="sub reveal">One small file, four real problems fixed.</p>
+            <div class="features">
+                <div class="feature reveal"><h3>🚫 Caching disabled</h3><p>Every response sends <code>no-store</code>. No hard-refresh dance, no "is my change wrong, or just cached?"</p></div>
+                <div class="feature reveal"><h3>🔌 Safe port selection</h3><p>First free port from 8000, probed by <strong>connection</strong> — the one way that also works on Windows, where <code>bind()</code> won't fail. It listens on <code>127.0.0.1</code> only; <code>--host 0.0.0.0</code> shares it on purpose.</p></div>
+                <div class="feature reveal"><h3>🆔 Identity endpoint</h3><p><code>/__serve_info</code> reports version, file path, hash, served root, and pid — machine-readable identity on loopback.</p></div>
+                <div class="feature reveal"><h3>✅ Version self-check</h3><p>One file gets copied and edited everywhere. It compares by version <strong>and</strong> content hash against the highest-version copy and every running copy, with each copy's path; a clean run stays quiet.</p></div>
+                <div class="feature reveal"><h3>📁 Smart root</h3><p>Walks up from the script to the nearest <code>index.html</code>; an installed copy walks up from where you run it. It prints exactly what it settled on.</p></div>
+                <div class="feature reveal"><h3>📄 One file, no deps</h3><p>Pure standard library, Python 3.8+. Install with <code>pip</code>, or drop in the single <code>server.py</code> and run it.</p></div>
             </div>
-        </div>
-    </section>
+            <div class="cmds reveal">
+                <h3>Commands</h3>
+                <span class="pill">servewise</span><span class="pill">servewise 8010</span><span class="pill">--strict</span><span class="pill">--root DIR</span><span class="pill">--host 0.0.0.0</span><span class="pill">--check</span><span class="pill">--no-scan</span><span class="pill">python -m servewise</span>
+            </div>
+        </section>
 
-    <section class="section">
-        <h2>The bug that made port safety non-negotiable</h2>
-        <p class="lead">The obvious way to pick a port is "try to bind, catch the failure, try the next." On Windows there is no failure to catch.</p>
-        <div class="warn">
-            <h3>Two servers, one port, wrong site — silently</h3>
-            <p>Windows honours <code>SO_REUSEADDR</code>, so a second process can bind a port that is already being listened on. It happened here: two servers both bound to 8000, and a request returned <code>200</code> with the right <code>no-store</code> header — while serving <strong>the wrong site</strong>. Nothing failed, nothing logged. Only comparing the response body caught it.</p>
-        </div>
-        <p class="lead" style="margin-top:22px;">So servewise probes the port with an <strong>outbound connection</strong> before binding — the same behaviour on every platform. A socket in <code>TIME_WAIT</code> refuses the probe, so an immediate restart still works.</p>
-    </section>
+        <!-- WORKS WITH -->
+        <section class="section bg-light">
+            <h2 class="reveal">Works with any built site</h2>
+            <p class="sub reveal">It serves files — the generator that produced them doesn't matter.</p>
+            <div class="features">
+                <div class="feature reveal"><h3>🌀 Hugo</h3><p>Preview <code>public/</code> with themes, assets, and overrides intact.</p></div>
+                <div class="feature reveal"><h3>📗 Sphinx</h3><p>Serve <code>docs/build/html</code> — no caching to hide a rebuilt page.</p></div>
+                <div class="feature reveal"><h3>💎 Jekyll</h3><p>Preview <code>_site</code> without spinning up the Ruby server.</p></div>
+                <div class="feature reveal"><h3>📘 MkDocs</h3><p>Serve the built <code>site/</code> exactly as it will deploy.</p></div>
+                <div class="feature reveal"><h3>🧱 Plain HTML</h3><p>Any folder with an <code>index.html</code> — it finds the root for you.</p></div>
+                <div class="feature reveal"><h3>🧰 Anything built</h3><p>If it's static files, ServeWise serves them — cache off, on a known port.</p></div>
+            </div>
+        </section>
 
-    <section class="section bg-light">
-        <h2>Usage</h2>
-        <table class="usage">
-            <tr><td><code>servewise</code></td><td>First free port from 8000; serves the nearest built site (walks up to the closest <code>index.html</code>).</td></tr>
-            <tr><td><code>servewise 8010</code></td><td>Start the port search at 8010.</td></tr>
-            <tr><td><code>servewise --strict 8010</code></td><td>Use exactly 8010, or fail — don't wander to another port.</td></tr>
-            <tr><td><code>servewise --root DIR</code></td><td>Serve some other directory.</td></tr>
-            <tr><td><code>servewise --check</code></td><td>Audit versions across copies and running instances, then exit.</td></tr>
-            <tr><td><code>python -m servewise</code></td><td>Same as the <code>servewise</code> command; the single file runs as <code>python server.py</code>.</td></tr>
-        </table>
-        <p class="lead" style="margin-top:22px;">Requires Python 3.8+ and nothing else — it is standard library only.</p>
-    </section>
+        <!-- INSTALL -->
+        <section class="section bg-white">
+            <h2 class="reveal">Quick install</h2>
+            <p class="sub reveal">A wheel from the latest release — no dependencies to pull in. Or just grab the single file.</p>
+            <div class="reveal">
+                <div class="install-row">
+                    <code id="cmd">pip install https://github.com/abdelhaleemahmed/servewise/releases/download/v1.4.1/servewise-1.4.1-py3-none-any.whl</code>
+                    <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+                </div>
+                <p class="install-note">
+                    Prefer zero install? Download <strong>server.py</strong> from the repo and run
+                    <code>python server.py</code> — Python 3.8+, standard library only. Full usage in the
+                    <a href="https://github.com/abdelhaleemahmed/servewise#readme">README</a>.
+                </p>
+            </div>
+        </section>
 
-    <section class="section foot">
-        <p><strong>servewise</strong> — MIT licensed. Built by Ahmed Abdelhaleem.</p>
-        <p style="margin-top:6px;"><a href="https://github.com/abdelhaleemahmed/servewise">GitHub</a> &nbsp;·&nbsp; <a href="https://github.com/abdelhaleemahmed/servewise#readme">Install</a> &nbsp;·&nbsp; MIT</p>
-    </section>
+        <!-- FOOTER -->
+        <footer class="section bg-footer">
+            <p>MIT licensed &nbsp;·&nbsp; by <a href="https://github.com/abdelhaleemahmed">Ahmed Abdelhaleem</a></p>
+            <p class="footer-links">
+                <a href="https://abdelhaleemahmed.github.io/">Portfolio</a>
+                &nbsp;·&nbsp;
+                <a href="https://github.com/abdelhaleemahmed/servewise">GitHub</a>
+                &nbsp;·&nbsp;
+                <a href="https://github.com/abdelhaleemahmed/servewise#readme">README</a>
+            </p>
+        </footer>
 
-</div>
+    </main>
+
+    <script>
+        (function () {
+            var btn = document.getElementById('copyBtn');
+            if (btn) btn.addEventListener('click', function () {
+                var txt = document.getElementById('cmd').textContent;
+                navigator.clipboard.writeText(txt).then(function () {
+                    var old = btn.textContent; btn.textContent = 'Copied!';
+                    setTimeout(function () { btn.textContent = old; }, 1600);
+                });
+            });
+        })();
+        (function () {
+            var el = document.getElementById('cmd');
+            if (!el || !window.fetch) return;
+            fetch('https://api.github.com/repos/abdelhaleemahmed/servewise/releases/latest', {
+                headers: { 'Accept': 'application/vnd.github+json' }
+            })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data || !data.tag_name) return;
+                var tag = data.tag_name;
+                var ver = tag.replace(/^v/, '');
+                el.textContent = 'pip install https://github.com/abdelhaleemahmed/servewise/releases/download/'
+                    + tag + '/servewise-' + ver + '-py3-none-any.whl';
+            })
+            .catch(function () { /* offline / rate-limited: keep the fallback */ });
+        })();
+        (function () {
+            var els = document.querySelectorAll('.reveal');
+            if (!('IntersectionObserver' in window)) { els.forEach(function (e) { e.classList.add('in'); }); return; }
+            var io = new IntersectionObserver(function (entries) {
+                entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); } });
+            }, { threshold: 0.12 });
+            els.forEach(function (e) { io.observe(e); });
+        })();
+    </script>
 </body>
 </html>
